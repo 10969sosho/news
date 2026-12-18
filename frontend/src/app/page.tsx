@@ -510,7 +510,7 @@ export default function Home() {
                         </span>
                         {step.action_input && (
                           <span className="text-slate-300 font-mono text-[10px] sm:text-[11px] break-all">
-                            "{step.action_input}"
+                            &quot;{step.action_input}&quot;
                           </span>
                         )}
                       </div>

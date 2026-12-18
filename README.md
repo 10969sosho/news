@@ -2,6 +2,10 @@
 
 This research prototype breaks a claim into smaller questions, searches for supporting material, and returns sources alongside a model-generated assessment. It has a FastAPI backend, a Next.js dashboard, and a [desktop client](desktop_gui/app_gui.py).
 
+## Automated checks
+
+The evaluation tests run offline with `python -m unittest discover -s tests` from the backend directory after installing requirements. The frontend job checks ESLint and the production build. See the [workflow](.github/workflows/quality.yml) for the commands.
+
 ## Follow a claim
 
 1. Submit a claim to `POST /api/verify` or watch updates from `GET /api/verify/stream` in the [API](backend/app/main.py).
