@@ -1,77 +1,56 @@
+"""Compare reference labels and live agent output without conflating their scales."""
+
 import asyncio
 import json
-import os
+import math
 import sys
+from pathlib import Path
 
-# Tambahkan root backend ke sys.path
-sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "../..")))
+if not __package__:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
-from app.agent.react_agent import react_agent
+from app.agent.react_agent import ReActVerificationAgent
+
+
+class EvaluationAgent(ReActVerificationAgent):
+    """Reject the interactive demo's simulated and default answers."""
+
+    def _mock_llm_response(self, prompt: str) -> str:
+        raise RuntimeError("Live model unavailable. Evaluation stopped before simulation.")
+
+    def _extract_json(self, text: str) -> dict:
+        data = super()._extract_json(text)
+        if not isinstance(data, dict) or not data:
+            raise ValueError("Expected a non-empty JSON object from the model.")
+        # The final synthesis is the last model response in verify_stream.
+        self.last_response = data
+        return data
+
+    async def evaluate(self, claim: str):
+        self.last_response = {}
+        result = await self.verify(claim)
+        score = self.last_response.get("truth_score")
+        if result is None or score is None or isinstance(score, bool):
+            raise ValueError("Missing final result or numeric truth_score.")
+        value = float(score)
+        if not math.isfinite(value) or not 0 <= value <= 100 or value != result.truth_score:
+            raise ValueError("Invalid or adjusted truth_score.")
+        return result
+
 
 async def run_benchmark():
-    dataset_path = os.path.join(os.path.dirname(__file__), "sample_claims.json")
-    with open(dataset_path, "r", encoding="utf-8") as f:
-        claims = json.load(f)
+    claims = json.loads(Path(__file__).with_name("sample_claims.json").read_text("utf-8"))
+    agent = EvaluationAgent()
+    for item in claims:
+        result = await agent.evaluate(item["claim"])
+        print(json.dumps({
+            "claim": item["claim"],
+            "reference": item["ground_truth"],
+            "tier": result.tier.value,
+            "truth_score": result.truth_score,
+            "evidence_count": len(result.evidence),
+        }, ensure_ascii=False))
 
-    print("=" * 65)
-    print("      EVALUASI BENCHMARK SISTEM DETEKSI HOAKS (ReAct + RAG)    ")
-    print("=" * 65)
-    print(f"Total Klaim Pengujian: {len(claims)}")
-    print("-" * 65)
-
-    correct = 0
-    total = len(claims)
-    y_true = []
-    y_pred = []
-
-    for idx, item in enumerate(claims):
-        claim_text = item["claim"]
-        ground_truth = item["ground_truth"]
-        category = item["category"]
-
-        print(f"\n[{idx+1}/{total}] Klaim: {claim_text}")
-        print(f"      Kategori: {category}")
-        print(f"      Ground Truth: {ground_truth}")
-
-        result = await react_agent.verify(claim_text)
-        predicted_status = result.status.value
-        confidence = result.confidence
-
-        is_match = (predicted_status == ground_truth)
-        if is_match:
-            correct += 1
-            mark = "✅ TEPAT"
-        else:
-            mark = "❌ MISMATCH"
-
-        y_true.append(ground_truth)
-        y_pred.append(predicted_status)
-
-        print(f"      Prediksi Sistem: {predicted_status} ({mark}) | Keyakinan: {confidence:.2f}")
-        print(f"      Iterasi ReAct Digunakan: {result.iterations_used}")
-        print(f"      Bukti Terkumpul: {len(result.evidence)} referensi")
-
-    # Hitung Metrik Evaluasi
-    accuracy = (correct / total) * 100
-
-    # Binary / Micro precision/recall/f1 untuk kelas Ditolak (Hoaks) vs Lainnya
-    tp = sum(1 for yt, yp in zip(y_true, y_pred) if yt == "Ditolak" and yp == "Ditolak")
-    fp = sum(1 for yt, yp in zip(y_true, y_pred) if yt != "Ditolak" and yp == "Ditolak")
-    fn = sum(1 for yt, yp in zip(y_true, y_pred) if yt == "Ditolak" and yp != "Ditolak")
-
-    precision = (tp / (tp + fp) * 100) if (tp + fp) > 0 else 0.0
-    recall = (tp / (tp + fn) * 100) if (tp + fn) > 0 else 0.0
-    f1 = (2 * precision * recall / (precision + recall)) if (precision + recall) > 0 else 0.0
-
-    print("\n" + "=" * 65)
-    print("             RINGKASAN HASIL PENGUJIAN KINERJA SISTEM          ")
-    print("=" * 65)
-    print(f"1. Akurasi       : {accuracy:.1f}%")
-    print(f"2. Presisi Hoaks : {precision:.1f}%")
-    print(f"3. Recall Hoaks  : {recall:.1f}%")
-    print(f"4. F1-Score      : {f1:.1f}%")
-    print("=" * 65)
-    print("Perbandingan selesai.")
 
 if __name__ == "__main__":
     asyncio.run(run_benchmark())
